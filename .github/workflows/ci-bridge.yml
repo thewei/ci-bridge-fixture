@@ -1,0 +1,54 @@
+name: CI Bridge Tests
+run-name: ci-bridge ${{ inputs.job_id }} ${{ inputs.merge_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:    { description: job uuid, required: true }
+      merge_sha: { description: test merge commit, required: true }
+      head_sha:  { description: PR head, required: true }
+      base_sha:  { description: base parent, required: true }
+      kind:      { description: job kind, required: true }
+      pr:        { description: PR number, required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  static-gate:
+    name: Static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.merge_sha }}
+          persist-credentials: false
+      - name: Bind checkout to the test merge SHA
+        run: test "$(git rev-parse HEAD)" = "${{ inputs.merge_sha }}"
+      - run: bash tests/static.sh
+
+  unit-shard:
+    name: Unit tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.merge_sha }}
+          persist-credentials: false
+      - name: Bind checkout to the test merge SHA
+        run: test "$(git rev-parse HEAD)" = "${{ inputs.merge_sha }}"
+      - run: bash tests/unit.sh ${{ matrix.shard }}
+
+  tests:
+    name: Tests
+    needs: [static-gate, unit-shard]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Aggregate gate
+        run: |
+          [ "${{ needs.static-gate.result }}" = "success" ]
+          [ "${{ needs.unit-shard.result }}" = "success" ]
